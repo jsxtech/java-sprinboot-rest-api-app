@@ -1,5 +1,7 @@
 package com.example;
 
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
@@ -56,10 +58,24 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
     }
 
+    @ExceptionHandler({TypeMismatchException.class, HttpMessageNotReadableException.class})
+    public ResponseEntity<ErrorResponse> handleInvalidInput() {
+        return ResponseEntity.badRequest().body(ErrorResponse.of(400, "Invalid request"));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGeneric(Exception ex) {
-        // Log the full detail server-side; never leak internals to the client.
-        log.error("Unhandled exception", ex);
+        // Preserve MVC status and headers (such as Allow) without echoing request data.
+        if (ex instanceof org.springframework.web.ErrorResponse error) {
+            var status = error.getStatusCode();
+            HttpStatus known = HttpStatus.resolve(status.value());
+            String message = known != null ? known.getReasonPhrase() : "Request failed";
+            return ResponseEntity.status(status).headers(error.getHeaders())
+                    .body(ErrorResponse.of(status.value(), message));
+        }
+
+        // Exception messages and nested causes can contain personal data.
+        log.error("Unhandled exception of type {}", ex.getClass().getName());
         ErrorResponse response = ErrorResponse.of(
                 HttpStatus.INTERNAL_SERVER_ERROR.value(), "An unexpected error occurred");
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(response);
